@@ -14,11 +14,11 @@ const mode = ref<'login' | 'register'>('login')
 const username = ref('')
 const password = ref('')
 
-function submit() {
+async function submit() {
   const success =
     mode.value === 'login'
-      ? blog.login(username.value, password.value)
-      : blog.register() // todo:
+      ? await blog.login(username.value, password.value)
+      : await blog.register(username.value, password.value)
 
   if (success) {
     router.push('/')
@@ -62,7 +62,7 @@ function submit() {
       <form class="mt-6 space-y-4" @submit.prevent="submit">
         <div>
           <Label for="username">Username</Label>
-          <Input id="username" v-model="username" placeholder="es. camilla" />
+          <Input id="username" v-model="username" placeholder="Inserisci username" />
         </div>
 
         <div>

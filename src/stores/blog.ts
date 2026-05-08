@@ -1,11 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { useStorage } from '@vueuse/core'
+import { api, setUserIdProvider } from '@/lib/api'
 
 export interface User {
   id: string
   username: string
-  password: string
 }
 
 export interface Post {
@@ -13,6 +13,7 @@ export interface Post {
   title: string
   content: string
   authorId: string
+  authorUsername: string
   createdAt: string
 }
 
@@ -21,138 +22,132 @@ export interface Comment {
   postId: string
   content: string
   authorId: string
+  authorUsername: string
   createdAt: string
 }
 
-function makeId() {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID()
-  }
-
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`
-}
-
 export const useBlogStore = defineStore('blog', () => {
-  const users = useStorage<User[]>('blog-users', [])
-  const posts = useStorage<Post[]>('blog-posts', [])
-  const comments = useStorage<Comment[]>('blog-comments', [])
-  const currentUserId = useStorage<string | null>('blog-current-user-id', null)
+  const posts = ref<Post[]>([])
+  const comments = ref<Comment[]>([])
+
+  const currentUser = useStorage<User | null>('blog-current-user', null, undefined, {
+    serializer: {
+      read: (v) => (v ? (JSON.parse(v) as User) : null),
+      write: (v) => JSON.stringify(v),
+    },
+  })
+
+  setUserIdProvider(() => currentUser.value?.id ?? null)
 
   const authError = ref('')
   const postError = ref('')
   const commentError = ref<Record<string, string>>({})
+  const loading = ref(false)
+  const loadError = ref('')
 
-  const currentUser = computed(() => users.value.find((u) => u.id === currentUserId.value) ?? null)
   const isLoggedIn = computed(() => Boolean(currentUser.value))
 
   function usernameById(userId: string) {
-    return users.value.find((u) => u.id === userId)?.username ?? 'Utente sconosciuto'
-  }
-
-  function seedWelcomePost() {
-    if (posts.value.length > 0) {
-      return
+    if (currentUser.value && currentUser.value.id === userId) {
+      return currentUser.value.username
     }
+    const fromPost = posts.value.find((p) => p.authorId === userId)
+    if (fromPost) return fromPost.authorUsername
+    const fromComment = comments.value.find((c) => c.authorId === userId)
+    if (fromComment) return fromComment.authorUsername
+    return 'Utente sconosciuto'
+  }
 
-    const demoUser: User = {
-      id: makeId(),
-      username: 'cami',
-      password: 'pw123',
+  async function loadAll() {
+    loading.value = true
+    loadError.value = ''
+    try {
+      const [p, c] = await Promise.all([
+        api.get<Post[]>('/posts'),
+        api.get<Comment[]>('/comments'),
+      ])
+      posts.value = p
+      comments.value = c
+    } catch (err) {
+      loadError.value = (err as Error).message
+    } finally {
+      loading.value = false
     }
-
-    users.value = [demoUser]
-
-    posts.value = [
-      {
-        id: makeId(),
-        title: 'Benvenuto sul blog',
-        content:
-          'Questo e un post di esempio. Crea un account, accedi e inizia a pubblicare i tuoi contenuti o a commentare i post esistenti.',
-        authorId: demoUser.id,
-        createdAt: new Date().toISOString(),
-      },
-    ]
   }
 
-  seedWelcomePost()
-
-  function register() {
-    // todo:
-  }
-
-  function login(username: string, password: string) {
+  async function register(username: string, password: string) {
     authError.value = ''
-
-    const user = users.value.find((u) => u.username.toLowerCase() === username.trim().toLowerCase())
-    if (!user || user.password !== password) {
-      authError.value = 'Credenziali non valide.'
+    try {
+      const user = await api.post<User>('/auth/register', { username, password })
+      currentUser.value = user
+      return true
+    } catch (err) {
+      authError.value = (err as Error).message
       return false
     }
+  }
 
-    currentUserId.value = user.id
-    return true
+  async function login(username: string, password: string) {
+    authError.value = ''
+    try {
+      const user = await api.post<User>('/auth/login', { username, password })
+      currentUser.value = user
+      return true
+    } catch (err) {
+      authError.value = (err as Error).message
+      return false
+    }
   }
 
   function logout() {
-    currentUserId.value = null
+    currentUser.value = null
   }
 
-  function createPost(title: string, content: string) {
+  async function createPost(title: string, content: string) {
     postError.value = ''
 
     if (!currentUser.value) {
       postError.value = 'Devi essere autenticato per pubblicare.'
       return false
     }
-
     if (!title.trim() || !content.trim()) {
       postError.value = 'Titolo e contenuto sono obbligatori.'
       return false
     }
 
-    posts.value = [
-      {
-        id: makeId(),
-        title: title.trim(),
-        content: content.trim(),
-        authorId: currentUser.value.id,
-        createdAt: new Date().toISOString(),
-      },
-      ...posts.value,
-    ]
-
-    return true
+    try {
+      const newPost = await api.post<Post>('/posts', { title, content })
+      posts.value = [newPost, ...posts.value]
+      return true
+    } catch (err) {
+      postError.value = (err as Error).message
+      return false
+    }
   }
 
-  function addComment(postId: string, content: string) {
+  async function addComment(postId: string, content: string) {
     commentError.value[postId] = ''
 
     if (!currentUser.value) {
       commentError.value[postId] = 'Devi essere autenticato per commentare.'
       return false
     }
-
     if (!content.trim()) {
       commentError.value[postId] = 'Il commento non puo essere vuoto.'
       return false
     }
 
-    comments.value = [
-      ...comments.value,
-      {
-        id: makeId(),
-        postId,
-        content: content.trim(),
-        authorId: currentUser.value.id,
-        createdAt: new Date().toISOString(),
-      },
-    ]
-
-    return true
+    try {
+      const newComment = await api.post<Comment>('/comments', { postId, content })
+      comments.value = [...comments.value, newComment]
+      return true
+    } catch (err) {
+      commentError.value[postId] = (err as Error).message
+      return false
+    }
   }
 
   return {
-    users,
     posts,
     comments,
     currentUser,
@@ -160,6 +155,9 @@ export const useBlogStore = defineStore('blog', () => {
     authError,
     postError,
     commentError,
+    loading,
+    loadError,
+    loadAll,
     register,
     login,
     logout,

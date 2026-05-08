@@ -14,8 +14,8 @@ const router = useRouter()
 const title = ref('')
 const content = ref('')
 
-function submit() {
-  const success = blog.createPost(title.value, content.value)
+async function submit() {
+  const success = await blog.createPost(title.value, content.value)
   if (!success) {
     return
   }

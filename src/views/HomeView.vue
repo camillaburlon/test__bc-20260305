@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, onMounted, reactive } from 'vue'
 import { MessageSquareText, PlusCircle } from 'lucide-vue-next'
 import { useBlogStore } from '@/stores/blog'
 import Card from '@/components/ui/card/Card.vue'
@@ -8,6 +8,10 @@ import Textarea from '@/components/ui/textarea/Textarea.vue'
 
 const blog = useBlogStore()
 const draftComments = reactive<Record<string, string>>({})
+
+onMounted(() => {
+  blog.loadAll()
+})
 
 const sortedPosts = computed(() => [...blog.posts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
 const currentUser = computed(() => blog.currentUser)
@@ -22,8 +26,8 @@ const commentsByPost = computed(() => {
   }, {})
 })
 
-function addComment(postId: string) {
-  const success = blog.addComment(postId, draftComments[postId] ?? '')
+async function addComment(postId: string) {
+  const success = await blog.addComment(postId, draftComments[postId] ?? '')
   if (success) {
     draftComments[postId] = ''
   }
